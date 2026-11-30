@@ -9,7 +9,7 @@ on:
     paths: ["build_opera.py", "opera_core.py", ".github/workflows/opera.yml"]
 
 permissions:
-  contents: write   # solo para el latido mensual
+  contents: write   # para el commit de pulso (ver el último paso del trabajo build)
   pages: write
   id-token: write
 
@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2   # el commit de pulso necesita conservar su padre
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -48,16 +50,23 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: out
-      - name: Latido (evita que GitHub desactive el workflow por inactividad a los 60 días)
+      # GitHub Pages deja de publicar los despliegues repetidos del MISMO commit (el feed se
+      # quedó congelado así el 29/11). El despliegue de este run ya está subido; aquí se cambia
+      # el SHA para que el SIGUIENTE run despliegue un commit distinto. Es un único commit
+      # vacío "pulso" que se reescribe cada vez, así el historial no crece. También sirve de
+      # latido contra la desactivación por inactividad. Si falla (p. ej. alguien subió código
+      # a la vez), no pasa nada: se reintenta en el siguiente run.
+      - name: Pulso (nuevo SHA para el próximo despliegue de Pages)
+        continue-on-error: true
         run: |
-          last=$(git log -1 --format=%ct)
-          now=$(date +%s)
-          if [ $((now - last)) -gt $((30*24*3600)) ]; then
-            git config user.name "opera-bot"
-            git config user.email "opera-bot@users.noreply.github.com"
-            git commit --allow-empty -m "latido"
-            git push
+          git config user.name "opera-bot"
+          git config user.email "opera-bot@users.noreply.github.com"
+          if [ "$(git log -1 --format=%s)" = "pulso" ]; then
+            git commit --amend --allow-empty --no-edit --date="$(date -u +%FT%TZ)" -q
+          else
+            git commit --allow-empty -m "pulso" -q
           fi
+          git push --force-with-lease origin HEAD:main
 
   deploy:
     needs: build
