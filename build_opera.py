@@ -44,10 +44,26 @@ def latest_links(now=None):
     ini = (now - dt.timedelta(minutes=WINDOW_MIN)).strftime("%Y-%m-%dT%H:%MZ")
     fin = now.strftime("%Y-%m-%dT%H:%MZ")
     url = f"{API}?datetime={ini}/{fin}&f=CoverageJSON&standard_name=DBZH&format=ODIM"
-    body, headers = http_get(url)
-    print("API: límite restante", headers.get("X-RateLimit-Remaining"), "/", headers.get("X-RateLimit-Limit"))
+    # La API a veces responde 200 con un cuerpo vacío o una página de error (mantenimiento, límite): no es JSON.
+    # Se reintenta también en ese caso (hasta 4 veces) y, si persiste, se sale con un mensaje claro sin publicar nada.
+    data = None
+    for intento in range(4):
+        body, headers = http_get(url)
+        print("API: límite restante", headers.get("X-RateLimit-Remaining"), "/", headers.get("X-RateLimit-Limit"))
+        try:
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ValueError("la respuesta no es un objeto JSON")
+            break
+        except ValueError as e:
+            data = None
+            muestra = (body[:200] if isinstance(body, (bytes, bytearray)) else str(body)[:200])
+            print(f"  respuesta de la API no válida (intento {intento + 1}/4): {e}; empieza por {muestra!r}")
+            time.sleep(5 * (intento + 1))
+    if data is None:
+        sys.exit("La API de OPERA no devolvió JSON válido tras 4 intentos: no se publica nada (se conserva lo último publicado).")
     out = {}
-    for l in json.loads(body).get("links", []):
+    for l in data.get("links", []):
         if l.get("type") == "application/x-odim":
             m = NAME_RE.search(l.get("href", ""))
             if m:
